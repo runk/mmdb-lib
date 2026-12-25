@@ -14,6 +14,12 @@ export class Reader<T extends Response> {
   private ipv4StartNodeNumber: number;
   private walker: Walker;
   private opts: ReaderOptions;
+  private recordSize: number;
+  private nodeCount: number;
+  private nodeByteSize: number;
+  private dataSectionOffset: number;
+  private lastPrefixLength = 0;
+  private ipv6Buf = new Uint8Array(16);
 
   constructor(db: Buffer, opts: ReaderOptions = {}) {
     this.opts = opts;
@@ -28,64 +34,133 @@ export class Reader<T extends Response> {
     }
     this.db = db;
     this.metadata = parseMetadata(this.db);
+    this.recordSize = this.metadata.recordSize;
+    this.nodeCount = this.metadata.nodeCount;
+    this.nodeByteSize = this.metadata.nodeByteSize;
+    this.dataSectionOffset =
+      this.metadata.searchTreeSize - this.metadata.nodeCount;
     this.decoder = new Decoder(
       this.db,
       this.metadata.searchTreeSize + DATA_SECTION_SEPARATOR_SIZE,
       this.opts.cache
     );
-    this.walker = walker(this.db, this.metadata.recordSize);
+    this.walker = walker(this.db, this.recordSize);
     this.ipv4StartNodeNumber = this.ipv4Start();
   }
 
   public get(ipAddress: string): T | null {
-    const [data] = this.getWithPrefixLength(ipAddress);
-    return data;
+    const pointer = this.findPointer(ipAddress);
+    return pointer ? this.resolveDataPointer(pointer) : null;
   }
 
   public getWithPrefixLength(ipAddress: string): [T | null, number] {
-    const [pointer, prefixLength] = this.findAddressInTree(ipAddress);
+    const pointer = this.findPointer(ipAddress);
     const data = pointer ? this.resolveDataPointer(pointer) : null;
-    return [data, prefixLength];
+    return [data, this.lastPrefixLength];
   }
 
   private findAddressInTree(ipAddress: string): [number | null, number] {
-    const rawAddress = ipUtil.parse(ipAddress);
-    const nodeCount = this.metadata.nodeCount;
-    const bitLength = rawAddress.length * 8;
+    const pointer = this.findPointer(ipAddress);
+    return [pointer, this.lastPrefixLength];
+  }
 
-    // Binary search tree consists of certain (`nodeCount`) number of nodes. Tree
-    // depth depends on the ip version, it's 32 for IPv4 and 128 for IPv6. Each
-    // tree node has the same fixed length and usually 6-8 bytes. It consists
-    // of two records, left and right:
-    // |         node        |
-    // | 0x000000 | 0x000000 |
-    let bit;
+  private findPointer(ipAddress: string): number | null {
+    const db = this.db;
+    const nodeCount = this.nodeCount;
+    const recordSize = this.recordSize;
     let nodeNumber = 0;
-    let offset;
     let depth = 0;
 
-    // When storing IPv4 addresses in an IPv6 tree, they are stored as-is, so they
-    // occupy the first 32-bits of the address space (from 0 to 2**32 - 1).
-    // Which means they're padded with zeros.
-    if (rawAddress.length === 4) {
+    if (ipAddress.indexOf(':') === -1) {
+      let ip32 = ipUtil.parseIPv4Int(ipAddress);
+      // When storing IPv4 addresses in an IPv6 tree, they are stored as-is, so they
+      // occupy the first 32-bits of the address space (from 0 to 2**32 - 1).
+      // Which means they're padded with zeros.
       nodeNumber = this.ipv4StartNodeNumber;
+
+      if (recordSize === 24) {
+        for (; depth < 32 && nodeNumber < nodeCount; depth++) {
+          let offset = nodeNumber * 6;
+          if (ip32 < 0) offset += 3;
+          ip32 <<= 1;
+          nodeNumber =
+            (db[offset] << 16) | (db[offset + 1] << 8) | db[offset + 2];
+        }
+      } else if (recordSize === 28) {
+        for (; depth < 32 && nodeNumber < nodeCount; depth++) {
+          const offset = nodeNumber * 7;
+          if (ip32 < 0) {
+            nodeNumber =
+              ((db[offset + 3] & 0x0f) << 24) |
+              (db[offset + 4] << 16) |
+              (db[offset + 5] << 8) |
+              db[offset + 6];
+          } else {
+            nodeNumber =
+              ((db[offset + 3] & 0xf0) << 20) |
+              (db[offset] << 16) |
+              (db[offset + 1] << 8) |
+              db[offset + 2];
+          }
+          ip32 <<= 1;
+        }
+      } else {
+        for (; depth < 32 && nodeNumber < nodeCount; depth++) {
+          let offset = nodeNumber * 8;
+          if (ip32 < 0) offset += 4;
+          ip32 <<= 1;
+          nodeNumber =
+            ((db[offset] << 24) |
+              (db[offset + 1] << 16) |
+              (db[offset + 2] << 8) |
+              db[offset + 3]) >>>
+            0;
+        }
+      }
+    } else {
+      const buf = this.ipv6Buf;
+      ipUtil.parseIPv6Into(ipAddress, buf);
+
+      if (recordSize === 24) {
+        for (; depth < 128 && nodeNumber < nodeCount; depth++) {
+          let offset = nodeNumber * 6;
+          if ((buf[depth >> 3] >>> (7 ^ (depth & 7))) & 1) offset += 3;
+          nodeNumber =
+            (db[offset] << 16) | (db[offset + 1] << 8) | db[offset + 2];
+        }
+      } else if (recordSize === 28) {
+        for (; depth < 128 && nodeNumber < nodeCount; depth++) {
+          const offset = nodeNumber * 7;
+          if ((buf[depth >> 3] >>> (7 ^ (depth & 7))) & 1) {
+            nodeNumber =
+              ((db[offset + 3] & 0x0f) << 24) |
+              (db[offset + 4] << 16) |
+              (db[offset + 5] << 8) |
+              db[offset + 6];
+          } else {
+            nodeNumber =
+              ((db[offset + 3] & 0xf0) << 20) |
+              (db[offset] << 16) |
+              (db[offset + 1] << 8) |
+              db[offset + 2];
+          }
+        }
+      } else {
+        for (; depth < 128 && nodeNumber < nodeCount; depth++) {
+          let offset = nodeNumber * 8;
+          if ((buf[depth >> 3] >>> (7 ^ (depth & 7))) & 1) offset += 4;
+          nodeNumber =
+            ((db[offset] << 24) |
+              (db[offset + 1] << 16) |
+              (db[offset + 2] << 8) |
+              db[offset + 3]) >>>
+            0;
+        }
+      }
     }
 
-    // Record value can point to one of three things:
-    // 1. Another node in the tree (most common case)
-    // 2. Data section address with relevant information (less common case)
-    // 3. Point to the value of `nodeCount`, which means IP address is unknown
-    for (; depth < bitLength && nodeNumber < nodeCount; depth++) {
-      bit = ipUtil.bitAt(rawAddress, depth);
-      offset = nodeNumber * this.metadata.nodeByteSize;
-
-      nodeNumber = bit ? this.walker.right(offset) : this.walker.left(offset);
-    }
-
-    if (nodeNumber > nodeCount) {
-      return [nodeNumber, depth];
-    }
-    return [null, depth];
+    this.lastPrefixLength = depth;
+    return nodeNumber > nodeCount ? nodeNumber : null;
   }
 
   private resolveDataPointer(pointer: number): any {
@@ -96,9 +171,8 @@ export class Reader<T extends Response> {
     // So the final formula to determine the offset in the file is:
     //     $offset_in_file = ( $record_value - $node_count )
     //                       + $search_tree_size_in_bytes
-    const resolved =
-      pointer - this.metadata.nodeCount + this.metadata.searchTreeSize;
-    return this.decoder.decodeFast(resolved).value;
+    const resolved = pointer + this.dataSectionOffset;
+    return this.decoder.decodeFastValue(resolved);
   }
 
   private ipv4Start(): number {
@@ -106,13 +180,14 @@ export class Reader<T extends Response> {
       return 0;
     }
 
-    const nodeCount = this.metadata.nodeCount;
+    const nodeCount = this.nodeCount;
+    const nodeByteSize = this.nodeByteSize;
 
     let pointer = 0;
     let i = 0;
 
     for (; i < 96 && pointer < nodeCount; i++) {
-      const offset = pointer * this.metadata.nodeByteSize;
+      const offset = pointer * nodeByteSize;
       pointer = this.walker.left(offset);
     }
     return pointer;

@@ -8,32 +8,46 @@ export interface Walker {
 const readNodeRight24 =
   (db: Buffer): NodeReader =>
   (offset: number): number =>
-    db.readUIntBE(offset + 3, 3);
+    (db[offset + 3] << 16) | (db[offset + 4] << 8) | db[offset + 5];
 
 const readNodeLeft24 =
   (db: Buffer): NodeReader =>
   (offset: number): number =>
-    db.readUIntBE(offset, 3);
+    (db[offset] << 16) | (db[offset + 1] << 8) | db[offset + 2];
 
 const readNodeLeft28 =
   (db: Buffer): NodeReader =>
   (offset: number): number =>
-    ((db[offset + 3] & 0xf0) << 20) | db.readUIntBE(offset, 3);
+    ((db[offset + 3] & 0xf0) << 20) |
+    (db[offset] << 16) |
+    (db[offset + 1] << 8) |
+    db[offset + 2];
 
 const readNodeRight28 =
   (db: Buffer): NodeReader =>
   (offset: number): number =>
-    ((db[offset + 3] & 0x0f) << 24) | db.readUIntBE(offset + 4, 3);
+    ((db[offset + 3] & 0x0f) << 24) |
+    (db[offset + 4] << 16) |
+    (db[offset + 5] << 8) |
+    db[offset + 6];
 
 const readNodeLeft32 =
   (db: Buffer): NodeReader =>
   (offset: number): number =>
-    db.readUInt32BE(offset);
+    ((db[offset] << 24) |
+      (db[offset + 1] << 16) |
+      (db[offset + 2] << 8) |
+      db[offset + 3]) >>>
+    0;
 
 const readNodeRight32 =
   (db: Buffer): NodeReader =>
   (offset: number): number =>
-    db.readUInt32BE(offset + 4);
+    ((db[offset + 4] << 24) |
+      (db[offset + 5] << 16) |
+      (db[offset + 6] << 8) |
+      db[offset + 7]) >>>
+    0;
 
 export default (db: Buffer, recordSize: number): Walker => {
   switch (recordSize) {
