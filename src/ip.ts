@@ -19,57 +19,113 @@ const IPv6Reg = new RegExp(
     ')(?:%[0-9a-zA-Z-.:]{1,})?$'
 );
 
-const parseIPv4 = (input: string): number[] => {
-  const ip = input.split('.', 4);
-
-  const o0 = parseInt(ip[0]);
-  const o1 = parseInt(ip[1]);
-  const o2 = parseInt(ip[2]);
-  const o3 = parseInt(ip[3]);
-
-  return [o0, o1, o2, o3];
+const parseIPv4Int = (input: string): number => {
+  let octet = 0;
+  let res = 0;
+  let shift = 24;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    if (c === 46 /* '.' */) {
+      res |= octet << shift;
+      octet = 0;
+      shift -= 8;
+    } else {
+      octet = octet * 10 + (c - 48);
+    }
+  }
+  return res | octet;
 };
 
-const hex = (v: string): string => {
-  const h = parseInt(v, 10).toString(16);
-  return h.length === 2 ? h : '0' + h;
+const parseIPv4 = (input: string): number[] => {
+  const n = parseIPv4Int(input);
+  return [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
+};
+
+const parseIPv6Into = (input: string, out: Uint8Array | number[]): void => {
+  const len = input.length;
+  let outPos = 0;
+  let compressPos = -1;
+  let i = 0;
+
+  while (i < len) {
+    const c0 = input.charCodeAt(i);
+    if (c0 === 37 /* '%' */) {
+      break;
+    }
+    if (c0 === 58 /* ':' */) {
+      if (i + 1 < len && input.charCodeAt(i + 1) === 58) {
+        compressPos = outPos;
+        i += 2;
+      } else {
+        i++;
+      }
+      continue;
+    }
+
+    const start = i;
+    let val = 0;
+    let isV4 = false;
+
+    while (i < len) {
+      const c = input.charCodeAt(i);
+      if (c === 58 /* ':' */ || c === 37 /* '%' */) {
+        break;
+      }
+      if (c === 46 /* '.' */) {
+        isV4 = true;
+        break;
+      }
+      if (c >= 48 && c <= 57) {
+        val = (val << 4) | (c - 48);
+      } else if (c >= 97 && c <= 102) {
+        val = (val << 4) | (c - 87);
+      } else if (c >= 65 && c <= 70) {
+        val = (val << 4) | (c - 55);
+      }
+      i++;
+    }
+
+    if (isV4) {
+      let octet = 0;
+      for (let j = start; j < len; j++) {
+        const c = input.charCodeAt(j);
+        if (c === 37 /* '%' */) {
+          break;
+        }
+        if (c === 46 /* '.' */) {
+          out[outPos++] = octet;
+          octet = 0;
+        } else {
+          octet = octet * 10 + (c - 48);
+        }
+      }
+      out[outPos++] = octet;
+      break;
+    }
+
+    out[outPos++] = (val >> 8) & 0xff;
+    out[outPos++] = val & 0xff;
+  }
+
+  if (compressPos !== -1) {
+    const tailLen = outPos - compressPos;
+    const gapEnd = 16 - tailLen;
+    for (let j = tailLen - 1; j >= 0; j--) {
+      out[gapEnd + j] = out[compressPos + j];
+    }
+    for (let j = compressPos; j < gapEnd; j++) {
+      out[j] = 0;
+    }
+  } else {
+    for (let j = outPos; j < 16; j++) {
+      out[j] = 0;
+    }
+  }
 };
 
 const parseIPv6 = (input: string): number[] => {
-  const addr = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-  let i;
-  let parsed;
-  let chunk;
-
-  // ipv4 e.g. `::ffff:64.17.254.216`
-  const ip =
-    input.indexOf('.') > -1
-      ? input.replace(/(\d+)\.(\d+)\.(\d+)\.(\d+)/, (match, a, b, c, d) => {
-          return hex(a) + hex(b) + ':' + hex(c) + hex(d);
-        })
-      : input;
-
-  const [left, right] = ip.split('::', 2);
-
-  if (left) {
-    parsed = left.split(':');
-    for (i = 0; i < parsed.length; i++) {
-      chunk = parseInt(parsed[i], 16);
-      addr[i * 2] = chunk >> 8;
-      addr[i * 2 + 1] = chunk & 0xff;
-    }
-  }
-
-  if (right) {
-    parsed = right.split(':');
-    const offset = 16 - parsed.length * 2; // 2 bytes per chunk
-    for (i = 0; i < parsed.length; i++) {
-      chunk = parseInt(parsed[i], 16);
-      addr[offset + i * 2] = chunk >> 8;
-      addr[offset + (i * 2 + 1)] = chunk & 0xff;
-    }
-  }
-
+  const addr = new Array<number>(16);
+  parseIPv6Into(input, addr);
   return addr;
 };
 
@@ -93,5 +149,7 @@ const validate = (ip: string): boolean => IPv4Reg.test(ip) || IPv6Reg.test(ip);
 export default {
   bitAt,
   parse,
+  parseIPv4Int,
+  parseIPv6Into,
   validate,
 };
