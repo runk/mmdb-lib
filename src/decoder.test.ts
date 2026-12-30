@@ -521,6 +521,27 @@ describe('lib/decoder', () => {
       }, /Invalid Extended Type at offset 1 val 7/);
     });
 
+    it('should continue after a pointer and cache the value it points to', () => {
+      const input = Buffer.from([
+        // Array of two elements
+        0x02, 0x04,
+        // Pointer to offset 8
+        0x20, 0x08,
+        // Bar
+        0x43, 0x42, 0x61, 0x72,
+        // Foo
+        0x43, 0x46, 0x6f, 0x6f,
+      ]);
+      const cache = new Map();
+      const expected = { value: ['Foo', 'Bar'], offset: 8 };
+
+      assert.deepStrictEqual(new Decoder(input).decode(0), expected);
+      assert.deepStrictEqual(new Decoder(input, 0, cache).decode(0), expected);
+      assert.deepStrictEqual(cache.get(8), { value: 'Foo', offset: 12 });
+      // Now with the value coming from the cache
+      assert.deepStrictEqual(new Decoder(input, 0, cache).decode(0), expected);
+    });
+
     it('should reject a pointer to another pointer', () => {
       const test = new Decoder(Buffer.from([0x20, 0x02, 0x20, 0x04, 0x40]));
       assert.throws(() => test.decode(0), /pointer to pointer/);

@@ -54,6 +54,9 @@ export default class Decoder {
   private db: Buffer;
   private baseOffset: number;
   private cache: Cache;
+  // Where the last decoded value ends. Kept here, so that nested values can be
+  // returned as they are, without wrapping each one in a cursor.
+  private endOffset = 0;
 
   constructor(db: Buffer, baseOffset = 0, cache: Cache = noCache) {
     utils.assert(Boolean(db), 'Database buffer is required');
@@ -63,7 +66,8 @@ export default class Decoder {
   }
 
   public decode(offset: number): Cursor {
-    return this.decodeValue(offset, { values: 0, payloadSize: 0 }, 0);
+    const value = this.decodeValue(offset, { values: 0, payloadSize: 0 }, 0);
+    return cursor(value, this.endOffset);
   }
 
   private decodeValue(
@@ -71,7 +75,7 @@ export default class Decoder {
     budget: DecodeBudget,
     depth: number,
     countValue = true
-  ): Cursor {
+  ): any {
     if (countValue && ++budget.values > MAX_VALUES) {
       throw new Error('MaxMind DB decode limit exceeded: too many values');
     }
@@ -85,10 +89,9 @@ export default class Decoder {
       if (this.db[tmp.value] >> 5 === DataType.Pointer) {
         throw new Error('Invalid MaxMind DB pointer to pointer');
       }
-      return cursor(
-        this.decodePointerValue(tmp.value, budget, depth).value,
-        tmp.offset
-      );
+      const value = this.decodePointerValue(tmp.value, budget, depth);
+      this.endOffset = tmp.offset;
+      return value;
     }
 
     if (type === DataType.Extended) {
@@ -101,6 +104,11 @@ export default class Decoder {
 
       type = tmp;
       offset++;
+    }
+
+    const shortSize = ctrlByte & 0x1f;
+    if (shortSize < 29) {
+      return this.decodeByType(type, offset, shortSize, budget, depth);
     }
 
     const size = this.sizeFromCtrlByte(ctrlByte, offset);
@@ -122,15 +130,19 @@ export default class Decoder {
     offset: number,
     budget: DecodeBudget,
     depth: number
-  ): Cursor {
-    const cached = this.cache.get(offset);
-    if (cached) {
-      return cached;
+  ): any {
+    if (this.cache === noCache) {
+      return this.decodeValue(offset, budget, depth, false);
     }
 
-    const result = this.decodeValue(offset, budget, depth, false);
-    this.cache.set(offset, result);
-    return result;
+    const cached = this.cache.get(offset);
+    if (cached) {
+      return cached.value;
+    }
+
+    const value = this.decodeValue(offset, budget, depth, false);
+    this.cache.set(offset, cursor(value, this.endOffset));
+    return value;
   }
 
   private decodeByType(
@@ -139,8 +151,8 @@ export default class Decoder {
     size: number,
     budget: DecodeBudget,
     depth: number
-  ): Cursor {
-    const newOffset = offset + size;
+  ): any {
+    this.endOffset = offset + size;
 
     // ipv4 types occurrence stats:
     // 3618591 x utf8_string
@@ -154,30 +166,31 @@ export default class Decoder {
     switch (type) {
       case DataType.Utf8String:
         this.consumePayload(budget, size);
-        return cursor(this.decodeString(offset, size), newOffset);
+        return this.decodeString(offset, size);
       case DataType.Map:
         return this.decodeMap(size, offset, budget, depth);
       case DataType.Uint32:
-        return cursor(this.decodeUint(offset, size), newOffset);
+        return this.decodeUint(offset, size);
       case DataType.Double:
-        return cursor(this.decodeDouble(offset), newOffset);
+        return this.decodeDouble(offset);
       case DataType.Array:
         return this.decodeArray(size, offset, budget, depth);
       case DataType.Boolean:
-        return cursor(this.decodeBoolean(size), offset);
+        this.endOffset = offset;
+        return this.decodeBoolean(size);
       case DataType.Float:
-        return cursor(this.decodeFloat(offset), newOffset);
+        return this.decodeFloat(offset);
       case DataType.Bytes:
         this.consumePayload(budget, size);
-        return cursor(this.decodeBytes(offset, size), newOffset);
+        return this.decodeBytes(offset, size);
       case DataType.Uint16:
-        return cursor(this.decodeUint(offset, size), newOffset);
+        return this.decodeUint(offset, size);
       case DataType.Int32:
-        return cursor(this.decodeInt32(offset, size), newOffset);
+        return this.decodeInt32(offset, size);
       case DataType.Uint64:
-        return cursor(this.decodeBigUint(offset, size), newOffset);
+        return this.decodeBigUint(offset, size);
       case DataType.Uint128:
-        return cursor(this.decodeBigUint(offset, size), newOffset);
+        return this.decodeBigUint(offset, size);
     }
 
     throw new Error('Unknown type ' + type + ' at offset ' + offset);
@@ -283,18 +296,16 @@ export default class Decoder {
     offset: number,
     budget: DecodeBudget,
     depth: number
-  ): Cursor {
+  ): any[] {
     this.checkContainer(size, budget, depth);
-    let tmp;
     const array = new Array(size);
+    this.endOffset = offset;
 
     for (let i = 0; i < size; i++) {
-      tmp = this.decodeValue(offset, budget, depth + 1);
-      offset = tmp.offset;
-      array[i] = tmp.value;
+      array[i] = this.decodeValue(this.endOffset, budget, depth + 1);
     }
 
-    return cursor(array, offset);
+    return array;
   }
 
   private decodeBoolean(size: number) {
@@ -316,20 +327,15 @@ export default class Decoder {
     depth: number
   ) {
     this.checkContainer(size * 2, budget, depth);
-    let tmp;
-    let key;
-
     const map: Record<string, any> = {};
+    this.endOffset = offset;
 
     for (let i = 0; i < size; i++) {
-      tmp = this.decodeValue(offset, budget, depth + 1);
-      key = tmp.value;
-      tmp = this.decodeValue(tmp.offset, budget, depth + 1);
-      offset = tmp.offset;
-      map[key] = tmp.value;
+      const key = this.decodeValue(this.endOffset, budget, depth + 1);
+      map[key] = this.decodeValue(this.endOffset, budget, depth + 1);
     }
 
-    return cursor(map, offset);
+    return map;
   }
 
   private checkContainer(
