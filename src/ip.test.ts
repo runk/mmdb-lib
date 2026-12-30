@@ -10,6 +10,11 @@ describe('lib/ip', () => {
           ip.parse('10.10.200.59'),
           [0x0a, 0x0a, 0xc8, 0x3b]
         );
+        assert.deepStrictEqual(ip.parse('0.0.0.0'), [0, 0, 0, 0]);
+        assert.deepStrictEqual(
+          ip.parse('255.255.255.255'),
+          [255, 255, 255, 255]
+        );
       });
     });
 
@@ -84,6 +89,71 @@ describe('lib/ip', () => {
           ip.parse('0000:0000:0000:0000:0000:0000:4011:fed8'),
           expected
         );
+      });
+
+      it('should parse uppercase hex, all-zeros, zone IDs, and uncompressed embedded ipv4', () => {
+        assert.deepStrictEqual(
+          ip.parse('::'),
+          [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert.deepStrictEqual(
+          ip.parse('::1'),
+          [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+        );
+        assert.deepStrictEqual(
+          ip.parse('2001:0DB8:85A3::8A2E:0370:7334'),
+          [
+            0x20, 0x01, 0x0d, 0xb8, 0x85, 0xa3, 0x00, 0x00, 0x00, 0x00, 0x8a,
+            0x2e, 0x03, 0x70, 0x73, 0x34,
+          ]
+        );
+        assert.deepStrictEqual(
+          ip.parse('1:2:3:4:5:6::7'),
+          [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 0, 0, 7]
+        );
+        assert.deepStrictEqual(
+          ip.parse('1:2:3:4:5:6:192.0.2.1'),
+          [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 192, 0, 2, 1]
+        );
+        assert.deepStrictEqual(
+          ip.parse('fe80::1%eth0'),
+          [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+        );
+      });
+
+      it('should keep reading only the leading number of each part', () => {
+        const address = [
+          0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+
+        for (const input of [
+          '1.2.3.4',
+          ' 1.2.3.4\n',
+          '1.2.3.4/24',
+          '1.2.3.4, 5.6.7.8',
+          '1.2.3.4,5.6.7.8',
+          '1.2.3.4 5',
+          '1.2.3.4a5',
+          '1.2.3.4.5',
+        ]) {
+          assert.deepStrictEqual(ip.parse(input), [1, 2, 3, 4], input);
+        }
+        for (const input of [
+          '2001:db8::1',
+          ' 2001:db8::1 ',
+          '2001:db8::1/64',
+          '2001:db8::1, a',
+          '2001:db8::1,a',
+          '2001:db8::1%a',
+        ]) {
+          assert.deepStrictEqual(ip.parse(input), [...address, 1], input);
+        }
+      });
+
+      it('should keep the result for malformed input', () => {
+        assert.deepStrictEqual(ip.parse('1.2.3'), [1, 2, 3, NaN]);
+        assert.deepStrictEqual(ip.parse('300.1.1.1'), [300, 1, 1, 1]);
+        assert.deepStrictEqual(ip.parse('1..2.3'), [1, NaN, 2, 3]);
       });
     });
   });

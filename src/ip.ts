@@ -19,7 +19,126 @@ const IPv6Reg = new RegExp(
     ')(?:%[0-9a-zA-Z-.:]{1,})?$'
 );
 
+const DOT = 46;
+const COLON = 58;
+
+// Reads four dot separated decimal octets from `start` to the end of the
+// input. Returns false if there is anything else in there.
+const readIPv4 = (
+  input: string,
+  start: number,
+  addr: number[],
+  pos: number
+): boolean => {
+  const last = pos + 3;
+  let octet = 0;
+  let digits = 0;
+
+  for (let i = start; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    if (code >= 48 && code <= 57) {
+      octet = octet * 10 + (code - 48);
+      if (++digits > 3 || octet > 255) {
+        return false;
+      }
+    } else if (code === DOT && digits > 0 && pos < last) {
+      addr[pos++] = octet;
+      octet = 0;
+      digits = 0;
+    } else {
+      return false;
+    }
+  }
+
+  addr[pos] = octet;
+  return digits > 0 && pos === last;
+};
+
+// Parses a well-formed address in a single pass. Returns null for everything
+// else (zone ids, whitespace, malformed input), which is left to `parseIPv6`.
+const parseWellFormedIPv6 = (input: string): number[] | null => {
+  const addr = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const length = input.length;
+  let pos = 0;
+  let gap = -1; // position of the `::`
+  let i = 0;
+
+  if (input.charCodeAt(0) === COLON) {
+    if (input.charCodeAt(1) !== COLON) {
+      return null;
+    }
+    gap = 0;
+    i = 2;
+  }
+
+  while (i < length) {
+    const start = i;
+    let group = 0;
+    let code = 0;
+
+    for (; i < length; i++) {
+      code = input.charCodeAt(i);
+      const lower = code | 32;
+      if (code >= 48 && code <= 57) {
+        group = (group << 4) | (code - 48);
+      } else if (lower >= 97 && lower <= 102) {
+        group = (group << 4) | (lower - 87);
+      } else {
+        break;
+      }
+    }
+
+    if (i < length && code === DOT) {
+      // ipv4 e.g. `::ffff:64.17.254.216`
+      if (pos > 12 || !readIPv4(input, start, addr, pos)) {
+        return null;
+      }
+      pos += 4;
+      break;
+    }
+
+    if (i === start || i - start > 4 || pos > 14) {
+      return null;
+    }
+    addr[pos++] = group >> 8;
+    addr[pos++] = group & 0xff;
+
+    if (i < length) {
+      if (code !== COLON || ++i === length) {
+        return null;
+      }
+      if (input.charCodeAt(i) === COLON) {
+        if (gap !== -1) {
+          return null;
+        }
+        gap = pos;
+        i++;
+      }
+    }
+  }
+
+  if (gap === -1) {
+    return pos === 16 ? addr : null;
+  }
+  if (pos > 14) {
+    return null;
+  }
+
+  // Move everything after the `::` to the end of the address
+  for (let from = pos - 1, to = 15; from >= gap; from--, to--) {
+    const byte = addr[from];
+    addr[from] = 0;
+    addr[to] = byte;
+  }
+  return addr;
+};
+
 const parseIPv4 = (input: string): number[] => {
+  const addr = [0, 0, 0, 0];
+  if (readIPv4(input, 0, addr, 0)) {
+    return addr;
+  }
+
   const ip = input.split('.', 4);
 
   const o0 = parseInt(ip[0]);
@@ -36,6 +155,11 @@ const hex = (v: string): string => {
 };
 
 const parseIPv6 = (input: string): number[] => {
+  const wellFormed = parseWellFormedIPv6(input);
+  if (wellFormed) {
+    return wellFormed;
+  }
+
   const addr = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   let i;
   let parsed;
