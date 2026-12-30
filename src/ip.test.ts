@@ -91,7 +91,7 @@ describe('lib/ip', () => {
         );
       });
 
-      it('should parse uppercase hex, all-zeros, zone IDs, and uncompressed embedded ipv4', () => {
+      it('should parse uppercase hex, all-zeros, and uncompressed embedded ipv4', () => {
         assert.deepStrictEqual(
           ip.parse('::'),
           [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -115,10 +115,39 @@ describe('lib/ip', () => {
           ip.parse('1:2:3:4:5:6:192.0.2.1'),
           [0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 192, 0, 2, 1]
         );
-        assert.deepStrictEqual(
-          ip.parse('fe80::1%eth0'),
-          [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
-        );
+      });
+
+      it('should ignore zone IDs when parsing valid IPv6 addresses', () => {
+        const cases = [
+          [
+            'fe80::1',
+            [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            ['eth0', 'eth0:0', 'eth0:1', 'eth0::1', 'eth0.10', '1.2.3.4'],
+          ],
+          [
+            '2001:db8:0:0:0:0:0:1',
+            [0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            ['eth0:0'],
+          ],
+          [
+            '::ffff:192.0.2.1',
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 192, 0, 2, 1],
+            ['eth0:0'],
+          ],
+          [
+            'fe80::',
+            [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            ['eth0:1'],
+          ],
+        ] as const;
+
+        for (const [address, expected, zones] of cases) {
+          for (const zone of zones) {
+            const input = `${address}%${zone}`;
+            assert.strictEqual(ip.validate(input), true, input);
+            assert.deepStrictEqual(ip.parse(input), expected, input);
+          }
+        }
       });
 
       it('should keep reading only the leading number of each part', () => {
@@ -145,6 +174,7 @@ describe('lib/ip', () => {
           '2001:db8::1, a',
           '2001:db8::1,a',
           '2001:db8::1%a',
+          '2001:db8::1/64%eth0:1',
         ]) {
           assert.deepStrictEqual(ip.parse(input), [...address, 1], input);
         }
@@ -182,6 +212,17 @@ describe('lib/ip', () => {
       assert.strictEqual(ip.validate('2001:4860:0:1001::3004:ef68'), true);
       assert.strictEqual(ip.validate('::64.17.254.216'), true);
       assert.strictEqual(ip.validate('2001:4860:0:1001::3004:boom!'), false);
+    });
+
+    it('should reject malformed IPv6 addresses and zone IDs', () => {
+      for (const input of [
+        'fe80::1%',
+        'fe80::1%eth0%1',
+        'fe80::1::2%eth0',
+        '::ffff:192.0.2.256%eth0',
+      ]) {
+        assert.strictEqual(ip.validate(input), false, input);
+      }
     });
   });
 });
