@@ -5,35 +5,59 @@ export interface Walker {
   right: NodeReader;
 }
 
+const assertInBounds = (db: Buffer, end: number) => {
+  if (end > db.length) {
+    throw new RangeError('Search tree record is out of bounds');
+  }
+};
+
+// Faster than `db.readUIntBE()` and `db.readUInt32BE()`, which check all of their
+// arguments on every call
+const readUint24 = (db: Buffer, offset: number): number => {
+  assertInBounds(db, offset + 3);
+  return (db[offset] << 16) | (db[offset + 1] << 8) | db[offset + 2];
+};
+
+const readUint32 = (db: Buffer, offset: number): number => {
+  assertInBounds(db, offset + 4);
+  return (
+    ((db[offset] << 24) |
+      (db[offset + 1] << 16) |
+      (db[offset + 2] << 8) |
+      db[offset + 3]) >>>
+    0
+  );
+};
+
 const readNodeRight24 =
   (db: Buffer): NodeReader =>
   (offset: number): number =>
-    db.readUIntBE(offset + 3, 3);
+    readUint24(db, offset + 3);
 
 const readNodeLeft24 =
   (db: Buffer): NodeReader =>
   (offset: number): number =>
-    db.readUIntBE(offset, 3);
+    readUint24(db, offset);
 
 const readNodeLeft28 =
   (db: Buffer): NodeReader =>
   (offset: number): number =>
-    ((db[offset + 3] & 0xf0) << 20) | db.readUIntBE(offset, 3);
+    ((db[offset + 3] & 0xf0) << 20) | readUint24(db, offset);
 
 const readNodeRight28 =
   (db: Buffer): NodeReader =>
   (offset: number): number =>
-    ((db[offset + 3] & 0x0f) << 24) | db.readUIntBE(offset + 4, 3);
+    ((db[offset + 3] & 0x0f) << 24) | readUint24(db, offset + 4);
 
 const readNodeLeft32 =
   (db: Buffer): NodeReader =>
   (offset: number): number =>
-    db.readUInt32BE(offset);
+    readUint32(db, offset);
 
 const readNodeRight32 =
   (db: Buffer): NodeReader =>
   (offset: number): number =>
-    db.readUInt32BE(offset + 4);
+    readUint32(db, offset + 4);
 
 export default (db: Buffer, recordSize: number): Walker => {
   switch (recordSize) {
