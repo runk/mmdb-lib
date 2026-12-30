@@ -54,8 +54,8 @@ const readIPv4 = (
   return digits > 0 && pos === last;
 };
 
-// Parses a well-formed address in a single pass. Returns null for everything
-// else (zone ids, whitespace, malformed input), which is left to `parseIPv6`.
+// Parses a well-formed address in a single pass. Zone IDs, whitespace, and
+// malformed input are handled by `parseIPv6Fallback`.
 const parseWellFormedIPv6 = (input: string): number[] | null => {
   const addr = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   const length = input.length;
@@ -154,10 +154,15 @@ const hex = (v: string): string => {
   return h.length === 2 ? h : '0' + h;
 };
 
-const parseIPv6 = (input: string): number[] => {
-  const wellFormed = parseWellFormedIPv6(input);
-  if (wellFormed) {
-    return wellFormed;
+const parseIPv6Fallback = (input: string): number[] => {
+  const zoneIndex = input.indexOf('%');
+  if (zoneIndex !== -1) {
+    // A zone ID can contain colons and dots. Strip it before retrying.
+    input = input.slice(0, zoneIndex);
+    const wellFormed = parseWellFormedIPv6(input);
+    if (wellFormed) {
+      return wellFormed;
+    }
   }
 
   const addr = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -195,6 +200,10 @@ const parseIPv6 = (input: string): number[] => {
   }
 
   return addr;
+};
+
+const parseIPv6 = (input: string): number[] => {
+  return parseWellFormedIPv6(input) ?? parseIPv6Fallback(input);
 };
 
 const parse = (ip: string): number[] => {
