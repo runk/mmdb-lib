@@ -50,7 +50,8 @@ export class Reader<T extends Response> {
 
   private findAddressInTree(ipAddress: string): [number | null, number] {
     const rawAddress = ipUtil.parse(ipAddress);
-    const nodeCount = this.metadata.nodeCount;
+    const { nodeCount, nodeByteSize } = this.metadata;
+    const { left, right } = this.walker;
     const bitLength = rawAddress.length * 8;
 
     // Binary search tree consists of certain (`nodeCount`) number of nodes. Tree
@@ -77,9 +78,9 @@ export class Reader<T extends Response> {
     // 3. Point to the value of `nodeCount`, which means IP address is unknown
     for (; depth < bitLength && nodeNumber < nodeCount; depth++) {
       bit = ipUtil.bitAt(rawAddress, depth);
-      offset = nodeNumber * this.metadata.nodeByteSize;
+      offset = nodeNumber * nodeByteSize;
 
-      nodeNumber = bit ? this.walker.right(offset) : this.walker.left(offset);
+      nodeNumber = bit ? right(offset) : left(offset);
     }
 
     if (nodeNumber > nodeCount) {

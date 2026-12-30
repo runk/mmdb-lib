@@ -135,6 +135,13 @@ describe('findAddressInTree()', () => {
       assert.deepStrictEqual(reader.findAddressInTree('1.1.1.1'), [80, 0]);
     });
 
+    it('should fail when a node is outside of the database', () => {
+      const reader: any = new Reader(
+        read(dataDir, 'GeoIP2-City-Test-Invalid-Node-Count.mmdb')
+      );
+      assert.throws(() => reader.findAddressInTree('175.16.199.1'), RangeError);
+    });
+
     it('should behave fine when search tree is broken', () => {
       // TODO: find out in what way the file is broken
       const reader: any = new Reader(
